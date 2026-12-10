@@ -174,7 +174,49 @@ def url_has_credentials(url: str) -> bool:
         return False
 
 
+_SECRETS: set[str] = set()
+
+
+def register_secret(secret: str | None) -> None:
+    """Mémorise un secret de la configuration (jeton) : il sera masqué dans toutes les sorties."""
+    if secret and len(secret) >= 6:
+        _SECRETS.add(secret)
+
+
 def redact(text: str) -> str:
     """Masque les secrets visibles dans un texte (URL avec mot de passe, jetons connus)."""
+    for secret in sorted(_SECRETS, key=len, reverse=True):
+        if secret in text:
+            text = text.replace(secret, "***")
     text = _URL_USERINFO_RE.sub(lambda m: f"{m.group(1)}{m.group(2)}:***@", text)
     return _TOKEN_RE.sub("***", text)
+
+
+# ------------------------------------------------------------ dépôts (espace)
+MAX_REPO_DEPTH = 20
+
+
+def validate_repo_id(value: object) -> list[str]:
+    """Identifiant de dépôt = chemin relatif à l'espace de travail (« hôte/propriétaire/nom »).
+
+    Retourne la liste des segments ; refuse « .. », chemins absolus, options, « .git »,
+    lecteurs et flux NTFS, caractères de contrôle.
+    """
+    value = _require_str(value, "Dépôt")
+    _reject_controls(value, "Dépôt")
+    reject_option(value, "Dépôt")
+    norm = value.strip().replace("\\", "/").strip("/")
+    segments = [s for s in norm.split("/") if s]
+    if not segments or len(segments) > MAX_REPO_DEPTH:
+        raise SecurityRefusal(f"Dépôt refusé : « {value} ».")
+    for seg in segments:
+        if (seg in (".", "..") or seg.lower() == ".git" or seg.startswith("-")
+                or ":" in seg or not _REPO_SEGMENT_RE.match(seg)):
+            raise SecurityRefusal(
+                f"Dépôt refusé : « {value} » (attendu : chemin relatif à l'espace de travail, "
+                "ex. github.com/compte/projet)."
+            )
+    return segments
+
+
+_REPO_SEGMENT_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_. -]{0,199}$")

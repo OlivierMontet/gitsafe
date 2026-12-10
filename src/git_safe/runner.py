@@ -26,14 +26,14 @@ NETWORK_TIMEOUT = 120
 # Sous-commandes que le serveur a le droit de lancer (construites par lui seul).
 ALLOWED_SUBCOMMANDS = frozenset({
     "status", "log", "show", "diff", "branch", "rev-parse", "rev-list",
-    "ls-files", "ls-remote", "check-ref-format", "symbolic-ref", "remote",
-    "add", "restore", "rm", "commit", "switch", "pull", "push",
+    "ls-files", "ls-tree", "cat-file", "ls-remote", "check-ref-format", "symbolic-ref", "remote",
+    "add", "restore", "rm", "commit", "switch", "pull", "push", "fetch", "clone",
 })
 # Interdites dans tous les cas (règle 10), même si un bug tentait de les appeler.
 FORBIDDEN_SUBCOMMANDS = frozenset({
     "config", "clean", "rebase", "filter-branch", "filter-repo", "gc", "submodule",
     "reset", "prune", "reflog", "update-ref", "worktree", "am", "apply", "fsck",
-    "replace", "notes", "stash", "tag", "fetch", "clone", "init", "daemon",
+    "replace", "notes", "stash", "tag", "init", "daemon",
     "archive", "bundle", "credential", "difftool", "mergetool", "instaweb",
     "fast-import", "upload-pack", "receive-pack",
 })
@@ -43,6 +43,9 @@ _PUSH_FORBIDDEN_ARGS = frozenset({
 })
 _ALWAYS_FORBIDDEN_ARGS = ("-c", "--config-env", "--exec-path", "--git-dir", "--work-tree",
                           "--upload-pack", "--receive-pack", "--exec")
+_CLONE_FORBIDDEN_PREFIXES = ("--template", "--config", "--separate-git-dir", "--reference", "-u",
+                             "--shared", "-s", "--recurse-submodules", "--mirror", "--bare")
+CLONE_TIMEOUT = 900
 
 # Variables GIT_* conservées (authentification SSH) ; toutes les autres sont retirées.
 _KEEP_GIT_VARS = frozenset({"GIT_SSH", "GIT_SSH_COMMAND", "GIT_SSH_VARIANT"})
@@ -82,8 +85,13 @@ def find_git(explicit: str | None = None, environ: dict[str, str] | None = None)
     raise GitSafeError("git est introuvable sur cette machine. Installez Git puis redémarrez Claude.")
 
 
-def build_env(base: dict[str, str] | None = None) -> dict[str, str]:
-    """Environnement propre : variables GIT_* retirées sauf auth SSH ; jamais de prompt."""
+def build_env(base: dict[str, str] | None = None,
+              extra_config: list[tuple[str, str]] | None = None) -> dict[str, str]:
+    """Environnement propre : variables GIT_* retirées sauf auth SSH ; jamais de prompt.
+
+    `extra_config` est transmis à git par GIT_CONFIG_COUNT/KEY/VALUE : ces valeurs
+    (en-tête d'authentification) ne figurent jamais sur la ligne de commande.
+    """
     src = os.environ if base is None else base
     env = {}
     for key, value in src.items():
@@ -99,24 +107,50 @@ def build_env(base: dict[str, str] | None = None) -> dict[str, str]:
         "GIT_MERGE_AUTOEDIT": "no",
         "GCM_INTERACTIVE": env.get("GCM_INTERACTIVE", "auto"),
     })
+    if extra_config:
+        env["GIT_CONFIG_COUNT"] = str(len(extra_config))
+        for i, (key, value) in enumerate(extra_config):
+            env[f"GIT_CONFIG_KEY_{i}"] = key
+            env[f"GIT_CONFIG_VALUE_{i}"] = value
     return env
 
 
+_HOOKS_DIR: str | None = None
+
+
+def empty_hooks_dir() -> str:
+    """Dossier vide utilisé comme core.hooksPath : aucun hook ne peut s'exécuter."""
+    global _HOOKS_DIR
+    if _HOOKS_DIR is None or not os.path.isdir(_HOOKS_DIR):
+        _HOOKS_DIR = tempfile.mkdtemp(prefix="git-safe-nohooks-")
+        atexit.register(shutil.rmtree, _HOOKS_DIR, True)
+    return _HOOKS_DIR
+
+
 class GitRunner:
-    def __init__(self, config: Config):
+    """Exécute git dans UN dossier : la racine d'un dépôt, ou l'espace de travail
+    (uniquement pour « clone », avec repo_root=None)."""
+
+    def __init__(self, config: Config, repo_root: str | None, *, cwd: str | None = None):
         self.config = config
         self.remote = validate_remote_name(config.remote)
         self.git = find_git(config.git_executable)
-        self.root = self._check_repo(config.repo_path)
-        self.hooks_dir = tempfile.mkdtemp(prefix="git-safe-nohooks-")
-        atexit.register(shutil.rmtree, self.hooks_dir, True)
+        self.hooks_dir = empty_hooks_dir()
+        # Configuration ajoutée par le serveur (ex. en-tête d'authentification d'une forge).
+        self.extra_config: list[tuple[str, str]] = []
+        if repo_root is None:
+            if not cwd:
+                raise GitSafeError("Dossier d'exécution manquant.")
+            self.root = cwd
+            self.workspace_only = True
+        else:
+            self.workspace_only = False
+            self.root = self._check_repo(repo_root)
 
     # ------------------------------------------------------------ vérification
     def _check_repo(self, repo_path: str) -> str:
-        if not repo_path:
-            raise GitSafeError("Configuration incomplète : « repo_path » n'est pas renseigné.")
         if not os.path.isabs(repo_path):
-            raise GitSafeError("« repo_path » doit être un chemin absolu.")
+            raise GitSafeError("Le chemin du dépôt doit être absolu.")
         if not os.path.isdir(repo_path):
             raise GitSafeError(f"Le dossier du dépôt n'existe pas : {repo_path}")
         root = os.path.realpath(repo_path)
@@ -130,7 +164,7 @@ class GitRunner:
         top = os.path.realpath(res.stdout.strip())
         if os.path.normcase(top) != os.path.normcase(root):
             raise GitSafeError(
-                f"« repo_path » doit être la RACINE du dépôt (racine détectée : {top})."
+                f"Ce dossier n'est pas la RACINE d'un dépôt git (racine détectée : {top})."
             )
         return root
 
@@ -148,10 +182,18 @@ class GitRunner:
             "-c", "push.recurseSubmodules=no",
             "-c", "fetch.recurseSubmodules=false",
             "-c", "core.pager=cat",
+            # Transports : HTTPS et SSH uniquement (jamais http, git://, ext::, file).
+            "-c", "protocol.allow=never",
+            "-c", "protocol.https.allow=always",
+            "-c", "protocol.ssh.allow=always",
+            "-c", "protocol.file.allow=" + ("always" if self.config.allow_local_remotes else "never"),
         ]
 
-    @staticmethod
-    def _check_args(sub: str, args: list[str]) -> None:
+    def _check_args(self, sub: str, args: list[str]) -> None:
+        if self.workspace_only and sub != "clone":
+            raise SecurityRefusal("Seul « clone » est autorisé hors d'un dépôt.")
+        if sub == "clone" and not self.workspace_only:
+            raise SecurityRefusal("« clone » n'est autorisé que dans l'espace de travail.")
         if sub in FORBIDDEN_SUBCOMMANDS or sub not in ALLOWED_SUBCOMMANDS:
             raise SecurityRefusal(f"Sous-commande git interdite : {sub}")
         for a in args:
@@ -173,9 +215,18 @@ class GitRunner:
                     raise SecurityRefusal("Refspec de push forcé ou de suppression interdit.")
         if sub == "pull" and "--ff-only" not in args:
             raise SecurityRefusal("« git pull » n'est autorisé qu'en --ff-only.")
+        if sub == "clone":
+            for a in args:
+                if any(a == p or a.startswith(p + "=") for p in _CLONE_FORBIDDEN_PREFIXES):
+                    raise SecurityRefusal(f"Option de clone interdite : {a}")
+        if sub == "fetch":
+            for a in args:
+                if a.startswith("+") or a in ("-f", "--force", "--prune-tags", "--refmap"):
+                    raise SecurityRefusal(f"Option de fetch interdite : {a}")
 
     @staticmethod
-    def _raw(cmd: list[str], cwd: str, timeout: int, input_text: str | None = None) -> GitResult:
+    def _raw(cmd: list[str], cwd: str, timeout: int, input_text: str | None = None,
+             extra_config: list[tuple[str, str]] | None = None) -> GitResult:
         kwargs: dict = {}
         if input_text is not None:
             kwargs["input"] = input_text.encode("utf-8")
@@ -188,7 +239,7 @@ class GitRunner:
             proc = subprocess.run(
                 cmd,
                 cwd=cwd,
-                env=build_env(),
+                env=build_env(extra_config=extra_config),
                 shell=False,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
@@ -219,7 +270,7 @@ class GitRunner:
     ) -> GitResult:
         args = list(args or [])
         self._check_args(sub, args)
-        res = self._raw(self._base_cmd() + [sub] + args, self.root, timeout, input_text)
+        res = self._raw(self._base_cmd() + [sub] + args, self.root, timeout, input_text, self.extra_config)
         res.stdout = redact(res.stdout)
         res.stderr = redact(res.stderr)
         if check and res.returncode != 0:

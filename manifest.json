@@ -2,15 +2,18 @@
   "manifest_version": "0.3",
   "name": "git-safe",
   "display_name": "Git sécurisé (git-safe)",
-  "version": "1.0.0",
-  "description": "Donne à Claude un accès git limité à UN dépôt : historique, diff, add, commit, pull --ff-only et push protégé. Jamais de shell.",
-  "long_description": "git-safe expose uniquement des outils git typés (aucune commande libre, aucune option fournie par Claude). Les hooks sont neutralisés, les chemins confinés au dépôt, les branches protégées refusées au push, les fichiers sensibles (.env, clés) bloqués, et l'authentification repose sur votre configuration git existante (clé SSH ou gestionnaire d'identifiants).",
+  "version": "2.0.0",
+  "description": "Donne à Claude un accès git sécurisé à tous les dépôts de vos forges (GitHub, GitLab, Gitea) : lister, cloner, lire, committer, pull --ff-only et push protégé. Jamais de shell.",
+  "long_description": "git-safe expose uniquement des outils git typés (aucune commande libre, aucune option fournie par Claude). Claude travaille dans un espace de travail local : il peut lister les dépôts des forges autorisées (y compris ceux créés après l'installation), les cloner, explorer leurs fichiers, committer et pousser. Les hooks sont neutralisés, les chemins confinés à l'espace de travail, les remotes limités aux forges autorisées, les branches protégées refusées au push, les fichiers sensibles bloqués. Les jetons sont stockés dans le trousseau du système et ne sont jamais passés en ligne de commande.",
   "author": {
     "name": "git-safe"
   },
   "license": "MIT",
   "keywords": [
     "git",
+    "github",
+    "gitlab",
+    "gitea",
     "version control",
     "security"
   ],
@@ -25,7 +28,12 @@
         "${__dirname}/server/main.py"
       ],
       "env": {
-        "GIT_SAFE_REPO_PATH": "${user_config.repo_path}",
+        "GIT_SAFE_WORKSPACE": "${user_config.workspace}",
+        "GIT_SAFE_FORGES": "${user_config.forges}",
+        "GIT_SAFE_GITHUB_TOKEN": "${user_config.github_token}",
+        "GIT_SAFE_GITLAB_TOKEN": "${user_config.gitlab_token}",
+        "GIT_SAFE_GITEA_TOKEN": "${user_config.gitea_token}",
+        "GIT_SAFE_CLONE_PROTOCOL": "${user_config.clone_protocol}",
         "GIT_SAFE_REMOTE": "${user_config.remote}",
         "GIT_SAFE_PROTECTED_BRANCHES": "${user_config.protected_branches}",
         "GIT_SAFE_ALLOW_PUSH_PROTECTED": "${user_config.allow_push_protected}"
@@ -38,6 +46,18 @@
     }
   },
   "tools": [
+    {
+      "name": "forge_list_repos",
+      "description": "Liste les dépôts disponibles sur les forges autorisées (GitHub, GitLab, Gitea), y compris ceux créés récemment, et indique s'ils sont déjà clonés. Filtre facultatif par forge ou par texte."
+    },
+    {
+      "name": "repo_list_local",
+      "description": "Liste les dépôts git présents dans l'espace de travail, avec leur branche courante."
+    },
+    {
+      "name": "repo_clone",
+      "description": "Clone un dépôt d'une forge autorisée dans l'espace de travail (hôte/propriétaire/nom)."
+    },
     {
       "name": "git_status",
       "description": "Branche courante et fichiers modifiés, indexés ou non suivis."
@@ -59,8 +79,20 @@
       "description": "Liste les branches locales et distantes."
     },
     {
+      "name": "repo_tree",
+      "description": "Liste les fichiers suivis du dépôt (à HEAD ou à une référence), éventuellement sous un dossier."
+    },
+    {
+      "name": "repo_read_file",
+      "description": "Lit le contenu d'un fichier committé (à HEAD ou à une référence). Fichiers sensibles refusés."
+    },
+    {
       "name": "git_remote_status",
       "description": "Avance/retard de la branche courante par rapport au remote configuré."
+    },
+    {
+      "name": "git_fetch",
+      "description": "Met à jour les branches distantes connues (origin/*) sans toucher aux branches locales."
     },
     {
       "name": "git_add",
@@ -84,7 +116,7 @@
     },
     {
       "name": "git_push",
-      "description": "Pousse la branche courante vers le remote configuré. Jamais de --force ; branches protégées refusées ; fichiers sensibles refusés."
+      "description": "Pousse la branche courante vers le remote (forge autorisée uniquement). Jamais de --force ; branches protégées refusées ; fichiers sensibles refusés."
     }
   ],
   "tools_generated": false,
@@ -98,23 +130,58 @@
     }
   },
   "user_config": {
-    "repo_path": {
+    "workspace": {
       "type": "directory",
-      "title": "Dépôt git autorisé",
-      "description": "Chemin absolu de la racine du SEUL dépôt que Claude pourra manipuler.",
+      "title": "Espace de travail",
+      "description": "Dossier racine des dépôts (ex. C:\\dev). Claude peut manipuler tout dépôt git qui s'y trouve, et y clone les dépôts des forges (hôte/propriétaire/nom). Rien en dehors.",
       "required": true
+    },
+    "forges": {
+      "type": "string",
+      "title": "Forges autorisées",
+      "description": "Séparées par des virgules, au format type:hôte[/propriétaire]. Ex. : github:github.com/MonCompte, gitlab:gitlab.com/mon-groupe, gitea:git.mondomaine.fr. Seules ces forges peuvent être listées, clonées et poussées.",
+      "default": "",
+      "required": false
+    },
+    "github_token": {
+      "type": "string",
+      "title": "Jeton GitHub (facultatif)",
+      "description": "Fine-grained token : Contents read/write (+ Metadata). Permet de lister et cloner les dépôts privés. Vide = configuration git du système (Git Credential Manager, SSH).",
+      "sensitive": true,
+      "required": false
+    },
+    "gitlab_token": {
+      "type": "string",
+      "title": "Jeton GitLab (facultatif)",
+      "description": "Personal/Group access token avec read_api, read_repository et write_repository.",
+      "sensitive": true,
+      "required": false
+    },
+    "gitea_token": {
+      "type": "string",
+      "title": "Jeton Gitea (facultatif)",
+      "description": "Jeton d'accès avec read:repository et write:repository (et read:organization).",
+      "sensitive": true,
+      "required": false
+    },
+    "clone_protocol": {
+      "type": "string",
+      "title": "Protocole de clone",
+      "description": "https (défaut, jeton ou gestionnaire d'identifiants) ou ssh (clé SSH chargée dans un agent).",
+      "default": "https",
+      "required": false
     },
     "remote": {
       "type": "string",
       "title": "Remote",
-      "description": "Nom du remote utilisé par git_pull et git_push.",
+      "description": "Nom du remote utilisé par git_fetch, git_pull et git_push.",
       "default": "origin",
       "required": false
     },
     "protected_branches": {
       "type": "string",
       "title": "Branches protégées",
-      "description": "Liste séparée par des virgules : push direct interdit sur ces branches.",
+      "description": "Liste séparée par des virgules : push direct interdit sur ces branches (tous dépôts).",
       "default": "main,master",
       "required": false
     },

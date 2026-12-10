@@ -19,10 +19,14 @@ from .tools import TOOLS, TOOLS_BY_NAME, GitSafe
 SUPPORTED_PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 
 INSTRUCTIONS = (
-    "git-safe donne accès à UN seul dépôt git, via des outils typés uniquement. "
-    "Aucune commande shell ni option git libre n'est possible. Avant git_commit ou git_push, "
-    "montrez à l'utilisateur ce qui va être committé ou poussé (git_status, git_diff staged=true). "
-    "Les branches protégées ne se poussent pas directement : créez une branche."
+    "git-safe donne accès aux dépôts git d'un espace de travail local et des forges autorisées "
+    "(GitHub, GitLab, Gitea), via des outils typés uniquement : aucune commande shell ni option git libre. "
+    "Chaque outil git prend « repo », le chemin du dépôt relatif à l'espace de travail "
+    "(ex. github.com/compte/projet). Pour trouver un dépôt : repo_list_local (déjà présents) ou "
+    "forge_list_repos (sur les forges, y compris les nouveaux), puis repo_clone. Pour découvrir un projet : "
+    "repo_tree puis repo_read_file (README d'abord). Avant git_commit ou git_push, montrez à l'utilisateur "
+    "ce qui va être committé ou poussé (git_status, git_diff staged=true). Les branches protégées ne se "
+    "poussent pas directement : créez une branche."
 )
 
 _TYPES = {"string": str, "boolean": bool, "array": list, "object": dict}

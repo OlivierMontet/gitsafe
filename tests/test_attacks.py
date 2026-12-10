@@ -312,7 +312,7 @@ def test_push_refused_if_commits_contain_sensitive_file(gs, repo, remote):
 ])
 def test_runner_refuses_forbidden_operations(repo, sub, args):
     from git_safe.config import Config
-    runner = GitRunner(Config(repo_path=str(repo)))
+    runner = GitRunner(Config(workspace=str(repo.parent)), str(repo))
     with pytest.raises(SecurityRefusal):
         runner.run(sub, args)
 
@@ -326,9 +326,10 @@ def test_no_shell_metacharacter_interpretation(gs, repo):
 
 def test_errors_have_no_python_traceback(repo):
     from git_safe.server import McpServer
-    srv = McpServer(impl=make(repo))
+    srv = McpServer(impl=make(repo).impl)
     res = srv.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                      "params": {"name": "git_add", "arguments": {"paths": ["../../etc/passwd"]}}})
+                      "params": {"name": "git_add",
+                                 "arguments": {"repo": "work", "paths": ["../../etc/passwd"]}}})
     text = res["result"]["content"][0]["text"]
     assert res["result"]["isError"] is True
     assert "Traceback" not in text and "sort du dépôt" in text

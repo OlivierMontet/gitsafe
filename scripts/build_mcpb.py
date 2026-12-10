@@ -43,8 +43,8 @@ def check_manifest() -> dict:
     real = {t.name for t in TOOLS}
     if declared != real:
         sys.exit(f"Outils du manifest différents du code : {sorted(declared ^ real)}")
-    if "repo_path" not in manifest.get("user_config", {}):
-        sys.exit("user_config.repo_path manquant")
+    if "workspace" not in manifest.get("user_config", {}):
+        sys.exit("user_config.workspace manquant")
     return manifest
 
 

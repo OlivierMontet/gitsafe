@@ -1,3 +1,4 @@
+import functools
 import os
 import subprocess
 import sys
@@ -49,9 +50,27 @@ def repo(tmp_path, remote):
     return work
 
 
-def make(repo, **overrides):
-    cfg = Config(repo_path=str(repo), **overrides)
-    return GitSafe(cfg)
+class Bound:
+    """GitSafe lié à un dépôt : gs.git_status() ⇔ impl.git_status("work")."""
+
+    _PER_REPO = ("git_", "repo_tree", "repo_read_file", "repo_clone")
+
+    def __init__(self, impl, rid):
+        self.impl, self.rid = impl, rid
+
+    def __getattr__(self, name):
+        attr = getattr(self.impl, name)
+        if name.startswith(self._PER_REPO) and name != "repo_clone":
+            return functools.partial(attr, self.rid)
+        return attr
+
+
+def make(repo, workspace=None, **overrides):
+    ws = Path(workspace) if workspace else Path(repo).parent
+    overrides.setdefault("allow_local_remotes", True)
+    cfg = Config(workspace=str(ws), **overrides)
+    rid = os.path.relpath(str(repo), str(ws)).replace("\\", "/")
+    return Bound(GitSafe(cfg), rid)
 
 
 @pytest.fixture

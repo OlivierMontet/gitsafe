@@ -1,3 +1,3 @@
-"""git-safe : serveur MCP local exposant un sous-ensemble sûr de git sur UN dépôt."""
+"""git-safe : serveur MCP local exposant un sous-ensemble sûr de git sur les dépôts d'un espace de travail."""
 
-__version__ = "1.0.0"
+__version__ = "2.0.0"
