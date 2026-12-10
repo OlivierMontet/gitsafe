@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: Tests ${{ matrix.os }} / Python ${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+        python: ["3.10", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Version de git
+        run: git --version
+      - name: Installer pytest
+        run: python -m pip install pytest
+      - name: Tests (fonctionnels + attaques + protocole MCP)
+        run: python -m pytest -v
+
+  bundle:
+    name: Bundle .mcpb
+    needs: tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Valider et empaqueter avec l'outil officiel
+        run: python scripts/build_mcpb.py --official
+      - uses: actions/upload-artifact@v4
+        with:
+          name: git-safe-mcpb
+          path: dist/*.mcpb

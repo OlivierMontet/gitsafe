@@ -1,0 +1,129 @@
+{
+  "manifest_version": "0.3",
+  "name": "git-safe",
+  "display_name": "Git sécurisé (git-safe)",
+  "version": "1.0.0",
+  "description": "Donne à Claude un accès git limité à UN dépôt : historique, diff, add, commit, pull --ff-only et push protégé. Jamais de shell.",
+  "long_description": "git-safe expose uniquement des outils git typés (aucune commande libre, aucune option fournie par Claude). Les hooks sont neutralisés, les chemins confinés au dépôt, les branches protégées refusées au push, les fichiers sensibles (.env, clés) bloqués, et l'authentification repose sur votre configuration git existante (clé SSH ou gestionnaire d'identifiants).",
+  "author": {
+    "name": "git-safe"
+  },
+  "license": "MIT",
+  "keywords": [
+    "git",
+    "version control",
+    "security"
+  ],
+  "server": {
+    "type": "python",
+    "entry_point": "server/main.py",
+    "mcp_config": {
+      "command": "python3",
+      "args": [
+        "-I",
+        "-B",
+        "${__dirname}/server/main.py"
+      ],
+      "env": {
+        "GIT_SAFE_REPO_PATH": "${user_config.repo_path}",
+        "GIT_SAFE_REMOTE": "${user_config.remote}",
+        "GIT_SAFE_PROTECTED_BRANCHES": "${user_config.protected_branches}",
+        "GIT_SAFE_ALLOW_PUSH_PROTECTED": "${user_config.allow_push_protected}"
+      },
+      "platform_overrides": {
+        "win32": {
+          "command": "python"
+        }
+      }
+    }
+  },
+  "tools": [
+    {
+      "name": "git_status",
+      "description": "Branche courante et fichiers modifiés, indexés ou non suivis."
+    },
+    {
+      "name": "git_log",
+      "description": "Liste les derniers commits (optionnellement d'une branche ou d'un chemin)."
+    },
+    {
+      "name": "git_show",
+      "description": "Détail et diff d'un commit (hash ou référence simple)."
+    },
+    {
+      "name": "git_diff",
+      "description": "Diff de l'arbre de travail (ou de l'index si staged=true), optionnellement vs une cible."
+    },
+    {
+      "name": "git_branch_list",
+      "description": "Liste les branches locales et distantes."
+    },
+    {
+      "name": "git_remote_status",
+      "description": "Avance/retard de la branche courante par rapport au remote configuré."
+    },
+    {
+      "name": "git_add",
+      "description": "Ajoute des fichiers à l'index. Refuse les fichiers sensibles (.env, clés…)."
+    },
+    {
+      "name": "git_reset_paths",
+      "description": "Retire des fichiers de l'index sans modifier leur contenu (jamais de reset --hard)."
+    },
+    {
+      "name": "git_commit",
+      "description": "Crée un commit avec les fichiers indexés. Message obligatoire."
+    },
+    {
+      "name": "git_checkout_branch",
+      "description": "Bascule sur une branche existante, ou la crée si create=true."
+    },
+    {
+      "name": "git_pull",
+      "description": "Récupère la branche courante depuis le remote, uniquement en avance rapide (--ff-only)."
+    },
+    {
+      "name": "git_push",
+      "description": "Pousse la branche courante vers le remote configuré. Jamais de --force ; branches protégées refusées ; fichiers sensibles refusés."
+    }
+  ],
+  "tools_generated": false,
+  "compatibility": {
+    "platforms": [
+      "darwin",
+      "win32"
+    ],
+    "runtimes": {
+      "python": ">=3.10"
+    }
+  },
+  "user_config": {
+    "repo_path": {
+      "type": "directory",
+      "title": "Dépôt git autorisé",
+      "description": "Chemin absolu de la racine du SEUL dépôt que Claude pourra manipuler.",
+      "required": true
+    },
+    "remote": {
+      "type": "string",
+      "title": "Remote",
+      "description": "Nom du remote utilisé par git_pull et git_push.",
+      "default": "origin",
+      "required": false
+    },
+    "protected_branches": {
+      "type": "string",
+      "title": "Branches protégées",
+      "description": "Liste séparée par des virgules : push direct interdit sur ces branches.",
+      "default": "main,master",
+      "required": false
+    },
+    "allow_push_protected": {
+      "type": "boolean",
+      "title": "Autoriser le push sur les branches protégées",
+      "description": "Déconseillé. Laissez décoché et passez par une branche + demande de fusion.",
+      "default": false,
+      "required": false
+    }
+  }
+}
